@@ -1,0 +1,112 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum ReminderStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+enum ExecutionStatus {
+  COMPLETED
+  NEEDS_CONFIRMATION
+  CANCELLED
+  FAILED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+enum ConfirmationStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+}
+
+model Task {
+  id          String       @id @default(cuid())
+  title       String
+  description String?
+  status      TaskStatus   @default(TODO)
+  priority    TaskPriority @default(MEDIUM)
+  dueAt       DateTime?
+  completedAt DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([status, dueAt])
+}
+
+model Reminder {
+  id        String         @id @default(cuid())
+  title     String
+  notes     String?
+  remindAt  DateTime
+  status    ReminderStatus @default(SCHEDULED)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([status, remindAt])
+}
+
+model AgentExecution {
+  id                String          @id @default(cuid())
+  conversationId    String
+  userInput         String
+  inputSource       String          @default("text")
+  toolName          String?
+  toolArgumentsJson String?
+  toolResultJson    String?
+  assistantReply    String
+  status            ExecutionStatus @default(COMPLETED)
+  errorMessage      String?
+  createdAt         DateTime        @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([createdAt])
+}
+
+model ConversationMessage {
+  id             String      @id @default(cuid())
+  conversationId String
+  role           MessageRole
+  content        String
+  createdAt      DateTime    @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+model PendingConfirmation {
+  id             String             @id @default(cuid())
+  conversationId String
+  toolName       String
+  argsJson       String
+  summaryKn      String
+  reason         String
+  status         ConfirmationStatus @default(PENDING)
+  createdAt      DateTime           @default(now())
+  resolvedAt     DateTime?
+
+  @@index([conversationId, status])
+}
