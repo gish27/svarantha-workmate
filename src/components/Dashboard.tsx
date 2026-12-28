@@ -4,47 +4,87 @@ import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
   Bell,
+  CalendarClock,
   Check,
   CheckCircle2,
   Circle,
   History,
   ListTodo,
+  Plus,
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import type {
-  ExecutionDTO,
-  ReminderDTO,
-  TaskDTO,
-} from "@/components/types";
+import type { ExecutionDTO, ReminderDTO, TaskDTO } from "@/components/types";
 
 type ActiveTab = "tasks" | "reminders" | "history";
 
-interface DashboardProps {
-  refreshNonce: number;
+export interface DashboardCounts {
+  pendingTasks: number;
+  scheduledReminders: number;
+  completedTasks: number;
 }
 
-const PRIORITY_BADGE: Record<TaskDTO["priority"], { label: string; cls: string }> = {
-  HIGH: { label: "ತುರ್ತು", cls: "bg-danger-soft text-danger" },
-  MEDIUM: { label: "ಮಧ್ಯಮ", cls: "bg-warn-soft text-warn" },
-  LOW: { label: "ಕಡಿಮೆ", cls: "bg-surface-muted text-ink-muted" },
+interface DashboardProps {
+  refreshNonce: number;
+  onCountsChange?: (counts: DashboardCounts) => void;
+}
+
+const PRIORITY_BADGE: Record<
+  TaskDTO["priority"],
+  { label: string; dot: string; cls: string }
+> = {
+  HIGH: {
+    label: "ತುರ್ತು",
+    dot: "bg-danger",
+    cls: "bg-danger-soft text-danger",
+  },
+  MEDIUM: {
+    label: "ಮಧ್ಯಮ",
+    dot: "bg-warn",
+    cls: "bg-warn-soft text-warn",
+  },
+  LOW: {
+    label: "ಕಡಿಮೆ",
+    dot: "bg-ink-muted",
+    cls: "bg-surface-muted text-ink-muted",
+  },
 };
 
-const EXEC_STATUS_LABEL: Record<ExecutionDTO["status"], { label: string; cls: string }> = {
+const EXEC_STATUS_LABEL: Record<
+  ExecutionDTO["status"],
+  { label: string; cls: string }
+> = {
   COMPLETED: { label: "ಪೂರ್ಣ", cls: "bg-ok-soft text-ok" },
   NEEDS_CONFIRMATION: { label: "ದೃಢೀಕರಣ", cls: "bg-warn-soft text-warn" },
   CANCELLED: { label: "ರದ್ದು", cls: "bg-surface-muted text-ink-muted" },
   FAILED: { label: "ವಿಫಲ", cls: "bg-danger-soft text-danger" },
 };
 
-export function Dashboard({ refreshNonce }: DashboardProps) {
+export function Dashboard({ refreshNonce, onCountsChange }: DashboardProps) {
   const [tab, setTab] = useState<ActiveTab>("tasks");
   const [tasks, setTasks] = useState<TaskDTO[]>([]);
   const [reminders, setReminders] = useState<ReminderDTO[]>([]);
   const [executions, setExecutions] = useState<ExecutionDTO[]>([]);
   const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<{ kn: string; en?: string } | null>(null);
+  const [errorMsg, setErrorMsg] = useState<{ kn: string; en?: string } | null>(
+    null,
+  );
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [quickTaskTitle, setQuickTaskTitle] = useState("");
+  const [addingTask, setAddingTask] = useState(false);
+
+  const reportCounts = useCallback(
+    (nextTasks: TaskDTO[], nextReminders: ReminderDTO[]) => {
+      onCountsChange?.({
+        pendingTasks: nextTasks.filter((t) => t.status !== "COMPLETED").length,
+        completedTasks: nextTasks.filter((t) => t.status === "COMPLETED").length,
+        scheduledReminders: nextReminders.filter(
+          (r) => r.status === "SCHEDULED",
+        ).length,
+      });
+    },
+    [onCountsChange],
+  );
 
   const fetchDashboardData = useCallback(async () => {
     const [tasksRes, remindersRes, historyRes] = await Promise.all([
@@ -54,7 +94,10 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
     ]);
 
     if (!tasksRes.ok) {
-      const err = (await tasksRes.json()) as { messageKn?: string; error?: string };
+      const err = (await tasksRes.json()) as {
+        messageKn?: string;
+        error?: string;
+      };
       return {
         error: {
           kn: err.messageKn || "ಡೇಟಾ ಲೋಡ್ ಮಾಡಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.",
@@ -91,6 +134,7 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
       setTasks(result.tasks);
       setReminders(result.reminders);
       setExecutions(result.executions);
+      reportCounts(result.tasks, result.reminders);
     } catch {
       setErrorMsg({
         kn: "ಸರ್ವರ್‌ನಿಂದ ಡೇಟಾ ಪಡೆಯಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ.",
@@ -99,7 +143,7 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
     } finally {
       setLoading(false);
     }
-  }, [fetchDashboardData]);
+  }, [fetchDashboardData, reportCounts]);
 
   useEffect(() => {
     let active = true;
@@ -110,6 +154,7 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
         setTasks(result.tasks);
         setReminders(result.reminders);
         setExecutions(result.executions);
+        reportCounts(result.tasks, result.reminders);
       })
       .catch(() => {
         if (!active) return;
@@ -124,7 +169,27 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
     return () => {
       active = false;
     };
-  }, [fetchDashboardData, refreshNonce]);
+  }, [fetchDashboardData, refreshNonce, reportCounts]);
+
+  const handleQuickAddTask = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const title = quickTaskTitle.trim();
+    if (!title || addingTask) return;
+    setAddingTask(true);
+    try {
+      const res = await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      if (res.ok) {
+        setQuickTaskTitle("");
+        await loadAll();
+      }
+    } finally {
+      setAddingTask(false);
+    }
+  };
 
   const toggleTaskComplete = async (task: TaskDTO) => {
     const nextStatus = task.status === "COMPLETED" ? "TODO" : "COMPLETED";
@@ -147,7 +212,8 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
   };
 
   const toggleReminderComplete = async (reminder: ReminderDTO) => {
-    const nextStatus = reminder.status === "COMPLETED" ? "SCHEDULED" : "COMPLETED";
+    const nextStatus =
+      reminder.status === "COMPLETED" ? "SCHEDULED" : "COMPLETED";
     const res = await fetch(`/api/reminders/${reminder.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -167,53 +233,35 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
   };
 
   const pendingTaskCount = tasks.filter((t) => t.status !== "COMPLETED").length;
-  const scheduledReminderCount = reminders.filter((r) => r.status === "SCHEDULED").length;
+  const scheduledReminderCount = reminders.filter(
+    (r) => r.status === "SCHEDULED",
+  ).length;
 
   return (
-    <section className="bg-surface border border-border-subtle rounded-3xl p-5 sm:p-6 flex flex-col gap-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-      {/* Header + Tabs */}
+    <section className="bg-surface/95 backdrop-blur-sm border border-border-subtle rounded-[28px] p-5 sm:p-6 flex flex-col gap-5 shadow-[0_10px_30px_-20px_rgba(20,21,26,0.18)]">
+      {/* Header + Segmented Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1 p-1 rounded-2xl bg-surface-muted border border-border-subtle/80">
-          <button
-            type="button"
+          <TabButton
+            active={tab === "tasks"}
             onClick={() => setTab("tasks")}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-              tab === "tasks"
-                ? "bg-surface text-ink shadow-xs"
-                : "text-ink-muted hover:text-ink"
-            }`}
-          >
-            <ListTodo className="h-3.5 w-3.5" />
-            <span>ಕಾರ್ಯಗಳು</span>
-            <span className="text-[11px] opacity-70">({pendingTaskCount})</span>
-          </button>
-
-          <button
-            type="button"
+            icon={<ListTodo className="h-3.5 w-3.5" />}
+            label="ಕಾರ್ಯಗಳು"
+            count={pendingTaskCount}
+          />
+          <TabButton
+            active={tab === "reminders"}
             onClick={() => setTab("reminders")}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-              tab === "reminders"
-                ? "bg-surface text-ink shadow-xs"
-                : "text-ink-muted hover:text-ink"
-            }`}
-          >
-            <Bell className="h-3.5 w-3.5" />
-            <span>ಜ್ಞಾಪನೆಗಳು</span>
-            <span className="text-[11px] opacity-70">({scheduledReminderCount})</span>
-          </button>
-
-          <button
-            type="button"
+            icon={<Bell className="h-3.5 w-3.5" />}
+            label="ಜ್ಞಾಪನೆಗಳು"
+            count={scheduledReminderCount}
+          />
+          <TabButton
+            active={tab === "history"}
             onClick={() => setTab("history")}
-            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition ${
-              tab === "history"
-                ? "bg-surface text-ink shadow-xs"
-                : "text-ink-muted hover:text-ink"
-            }`}
-          >
-            <History className="h-3.5 w-3.5" />
-            <span>ಇತಿಹಾಸ</span>
-          </button>
+            icon={<History className="h-3.5 w-3.5" />}
+            label="ಇತಿಹಾಸ"
+          />
         </div>
 
         <button
@@ -221,12 +269,36 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
           onClick={() => void loadAll()}
           disabled={loading}
           aria-label="ಮರುಲೋಡ್ ಮಾಡಿ"
-          className="inline-flex items-center gap-1.5 rounded-xl border border-border-subtle px-2.5 py-1.5 text-xs text-ink-muted hover:text-ink hover:bg-surface-muted transition disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-border-subtle bg-canvas px-2.5 py-1.5 text-xs text-ink-muted hover:text-ink hover:bg-surface-muted transition disabled:opacity-50"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          <span>ನವೀಕರಿಸಿ</span>
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+          />
+          <span className="hidden sm:inline">ನವೀಕರಿಸಿ</span>
         </button>
       </div>
+
+      {/* Inline quick task add */}
+      {tab === "tasks" && (
+        <form onSubmit={handleQuickAddTask} className="flex items-center gap-2">
+          <input
+            type="text"
+            value={quickTaskTitle}
+            onChange={(e) => setQuickTaskTitle(e.target.value)}
+            placeholder="ತ್ವರಿತವಾಗಿ ಹೊಸ ಕಾರ್ಯ ಸೇರಿಸಿ…"
+            disabled={addingTask}
+            className="flex-1 rounded-2xl border border-border-subtle bg-canvas px-3.5 py-2 text-sm text-ink placeholder:text-ink-muted/70 focus:outline-none focus:ring-2 focus:ring-accent/25 focus:border-accent/40 disabled:opacity-60"
+          />
+          <button
+            type="submit"
+            disabled={!quickTaskTitle.trim() || addingTask}
+            className="inline-flex items-center gap-1 rounded-2xl bg-brand text-white px-3.5 py-2 text-xs font-semibold hover:bg-slate-800 transition disabled:opacity-40"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>ಸೇರಿಸಿ</span>
+          </button>
+        </form>
+      )}
 
       {/* Error banner */}
       {errorMsg && (
@@ -234,20 +306,31 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
           <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
           <div>
             <p className="font-medium">{errorMsg.kn}</p>
-            {errorMsg.en && <p className="text-xs opacity-80 mt-0.5">{errorMsg.en}</p>}
+            {errorMsg.en && (
+              <p className="text-xs opacity-80 mt-0.5">{errorMsg.en}</p>
+            )}
           </div>
         </div>
       )}
 
-      {/* List area */}
-      <div className="flex flex-col gap-2.5 min-h-[280px] max-h-[520px] overflow-y-auto pr-1">
+      {/* Content Area */}
+      <div className="flex flex-col gap-2.5 min-h-[340px] max-h-[540px] overflow-y-auto slim-scroll pr-1">
         {loading && tasks.length === 0 && reminders.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center text-sm text-ink-muted py-12">
-            ಲೋಡ್ ಆಗುತ್ತಿದೆ…
+          <div className="flex flex-col gap-2.5 py-1">
+            {[0, 1, 2].map((idx) => (
+              <div
+                key={idx}
+                className="h-18 rounded-2xl border border-border-subtle/60 skeleton-shimmer"
+              />
+            ))}
           </div>
         ) : tab === "tasks" ? (
           tasks.length === 0 ? (
-            <EmptyState message="ಇನ್ನೂ ಯಾವುದೇ ಕಾರ್ಯಗಳಿಲ್ಲ. ಧ್ವನಿ ಅಥವಾ ಪಠ್ಯದ ಮೂಲಕ ಹೊಸ ಕಾರ್ಯ ಸೇರಿಸಿ." />
+            <EmptyState
+              icon={<ListTodo className="h-6 w-6 text-ink-muted/60" />}
+              title="ಇನ್ನೂ ಯಾವುದೇ ಕಾರ್ಯಗಳಿಲ್ಲ"
+              subtitle="ಸಂಭಾಷಣೆ ಪ್ರಾರಂಭಿಸಿ ಅಥವಾ ಮೇಲಿನ ಬಾಕ್ಸ್‌ನಲ್ಲಿ ಹೊಸ ಕಾರ್ಯ ಸೇರಿಸಿ."
+            />
           ) : (
             tasks.map((task) => {
               const priority = PRIORITY_BADGE[task.priority];
@@ -255,7 +338,11 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
               return (
                 <div
                   key={task.id}
-                  className="rounded-2xl border border-border-subtle bg-canvas/60 px-4 py-3 flex items-start justify-between gap-3"
+                  className={`group rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 transition ${
+                    isCompleted
+                      ? "border-border-subtle/60 bg-surface-muted/40"
+                      : "border-border-subtle bg-canvas/75 hover:bg-surface hover:shadow-xs"
+                  }`}
                 >
                   <button
                     type="button"
@@ -279,14 +366,22 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
                       {task.title}
                     </p>
                     {task.description && (
-                      <p className="text-xs text-ink-muted mt-0.5">{task.description}</p>
+                      <p className="text-xs text-ink-muted mt-0.5 leading-relaxed">
+                        {task.description}
+                      </p>
                     )}
                     <div className="flex flex-wrap items-center gap-2 mt-2">
-                      <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${priority.cls}`}>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${priority.cls}`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${priority.dot}`}
+                        />
                         {priority.label}
                       </span>
                       {task.dueAtDisplayKn && (
-                        <span className="text-[11px] text-ink-muted">
+                        <span className="inline-flex items-center gap-1 text-[11px] text-ink-muted">
+                          <CalendarClock className="h-3 w-3" />
                           {task.dueAtDisplayKn}
                         </span>
                       )}
@@ -298,7 +393,7 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
                       <button
                         type="button"
                         onClick={() => void handleDeleteTask(task.id)}
-                        className="rounded-lg bg-danger text-white text-[11px] px-2 py-1 font-medium"
+                        className="rounded-lg bg-danger text-white text-[11px] px-2.5 py-1 font-medium"
                       >
                         ಅಳಿಸಿ
                       </button>
@@ -315,7 +410,7 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
                       type="button"
                       onClick={() => setConfirmDeleteId(task.id)}
                       aria-label="ಕಾರ್ಯ ಅಳಿಸಿ"
-                      className="text-ink-muted hover:text-danger transition p-1 shrink-0"
+                      className="text-ink-muted/60 hover:text-danger transition p-1 rounded-lg hover:bg-danger-soft shrink-0"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -326,14 +421,22 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
           )
         ) : tab === "reminders" ? (
           reminders.length === 0 ? (
-            <EmptyState message="ಇನ್ನೂ ಯಾವುದೇ ಜ್ಞಾಪನೆಗಳಿಲ್ಲ. 'ನಾಳೆ 9 ಗಂಟೆಗೆ ಜ್ಞಾಪನೆ ಇಡಿ' ಎಂದು ಹೇಳಿ ನೋಡಿ." />
+            <EmptyState
+              icon={<Bell className="h-6 w-6 text-ink-muted/60" />}
+              title="ಇನ್ನೂ ಯಾವುದೇ ಜ್ಞಾಪನೆಗಳಿಲ್ಲ"
+              subtitle="'ನಾಳೆ ಬೆಳಗ್ಗೆ 9 ಗಂಟೆಗೆ ಟೀಮ್ ಮೀಟಿಂಗ್ ಜ್ಞಾಪನೆ ಇಡಿ' ಎಂದು ಹೇಳಿ ನೋಡಿ."
+            />
           ) : (
             reminders.map((reminder) => {
               const isCompleted = reminder.status === "COMPLETED";
               return (
                 <div
                   key={reminder.id}
-                  className="rounded-2xl border border-border-subtle bg-canvas/60 px-4 py-3 flex items-start justify-between gap-3"
+                  className={`rounded-2xl border px-4 py-3.5 flex items-start justify-between gap-3 transition ${
+                    isCompleted
+                      ? "border-border-subtle/60 bg-surface-muted/40"
+                      : "border-border-subtle bg-canvas/75 hover:bg-surface hover:shadow-xs"
+                  }`}
                 >
                   <button
                     type="button"
@@ -356,11 +459,14 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
                     >
                       {reminder.title}
                     </p>
-                    <p className="text-xs text-accent font-medium mt-1">
+                    <p className="inline-flex items-center gap-1 text-xs text-accent font-medium mt-1">
+                      <CalendarClock className="h-3.5 w-3.5" />
                       {reminder.remindAtDisplayKn}
                     </p>
                     {reminder.notes && (
-                      <p className="text-xs text-ink-muted mt-0.5">{reminder.notes}</p>
+                      <p className="text-xs text-ink-muted mt-0.5">
+                        {reminder.notes}
+                      </p>
                     )}
                   </div>
 
@@ -369,7 +475,7 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
                       <button
                         type="button"
                         onClick={() => void handleDeleteReminder(reminder.id)}
-                        className="rounded-lg bg-danger text-white text-[11px] px-2 py-1 font-medium"
+                        className="rounded-lg bg-danger text-white text-[11px] px-2.5 py-1 font-medium"
                       >
                         ಅಳಿಸಿ
                       </button>
@@ -386,7 +492,7 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
                       type="button"
                       onClick={() => setConfirmDeleteId(reminder.id)}
                       aria-label="ಜ್ಞಾಪನೆ ಅಳಿಸಿ"
-                      className="text-ink-muted hover:text-danger transition p-1 shrink-0"
+                      className="text-ink-muted/60 hover:text-danger transition p-1 rounded-lg hover:bg-danger-soft shrink-0"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -396,32 +502,38 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
             })
           )
         ) : executions.length === 0 ? (
-          <EmptyState message="ಇನ್ನೂ ಯಾವುದೇ AI ಕ್ರಿಯೆಗಳ ಇತಿಹಾಸವಿಲ್ಲ." />
+          <EmptyState
+            icon={<History className="h-6 w-6 text-ink-muted/60" />}
+            title="ಇತಿಹಾಸ ಖಾಲಿಯಾಗಿದೆ"
+            subtitle="AI ಸಹಾಯಕನ ಮೂಲಕ ನಡೆಸಿದ ಎಲ್ಲಾ ಕ್ರಿಯೆಗಳು ಇಲ್ಲಿ ದಾಖಲಾಗುತ್ತವೆ."
+          />
         ) : (
           executions.map((entry) => {
             const status = EXEC_STATUS_LABEL[entry.status];
             return (
               <div
                 key={entry.id}
-                className="rounded-2xl border border-border-subtle bg-canvas/60 px-4 py-3 flex flex-col gap-1.5"
+                className="rounded-2xl border border-border-subtle bg-canvas/70 px-4 py-3 flex flex-col gap-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${status.cls}`}>
+                  <span
+                    className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${status.cls}`}
+                  >
                     {status.label}
                   </span>
                   <span className="text-[11px] text-ink-muted">
                     {entry.createdAtDisplayKn}
                   </span>
                 </div>
-                <p className="text-xs font-medium text-ink">
+                <p className="text-xs font-semibold text-ink">
                   “{entry.userInput}”
                 </p>
                 <p className="text-xs text-ink-muted leading-relaxed">
                   {entry.assistantReply}
                 </p>
                 {entry.toolName && (
-                  <p className="text-[11px] font-mono text-ink-muted/80">
-                    tool: {entry.toolName}
+                  <p className="text-[10px] font-mono text-ink-muted/80">
+                    {entry.toolName}
                   </p>
                 )}
               </div>
@@ -433,10 +545,62 @@ export function Dashboard({ refreshNonce }: DashboardProps) {
   );
 }
 
-function EmptyState({ message }: { message: string }) {
+function TabButton({
+  active,
+  onClick,
+  icon,
+  label,
+  count,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+  count?: number;
+}) {
   return (
-    <div className="flex-1 flex items-center justify-center text-center py-12 px-4 text-sm text-ink-muted border border-dashed border-border-subtle rounded-2xl">
-      {message}
+    <button
+      type="button"
+      onClick={onClick}
+      className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+        active
+          ? "bg-surface text-ink shadow-xs"
+          : "text-ink-muted hover:text-ink"
+      }`}
+    >
+      {icon}
+      <span>{label}</span>
+      {typeof count === "number" && (
+        <span
+          className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+            active ? "bg-surface-muted text-ink" : "bg-surface/60 text-ink-muted"
+          }`}
+        >
+          {count}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function EmptyState({
+  icon,
+  title,
+  subtitle,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  subtitle: string;
+}) {
+  return (
+    <div className="flex-1 flex flex-col items-center justify-center text-center py-12 px-6 gap-2 border border-dashed border-border-subtle rounded-2xl bg-canvas/40">
+      <div className="h-12 w-12 rounded-2xl bg-surface-muted flex items-center justify-center mb-1">
+        {icon}
+      </div>
+      <p className="text-sm font-semibold text-ink">{title}</p>
+      <p className="text-xs text-ink-muted max-w-xs leading-relaxed">
+        {subtitle}
+      </p>
     </div>
   );
 }
