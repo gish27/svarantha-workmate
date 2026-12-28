@@ -26,6 +26,44 @@ const DEFAULT_KEYTERMS = [
   "meeting",
 ];
 
+const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/wave",
+  "audio/aac",
+  "audio/x-aac",
+  "audio/aiff",
+  "audio/x-aiff",
+  "audio/ogg",
+  "audio/opus",
+  "audio/flac",
+  "audio/x-flac",
+  "audio/mp4",
+  "audio/x-m4a",
+  "audio/amr",
+  "audio/webm",
+  "video/webm",
+  "application/octet-stream",
+]);
+
+function normalizeAudioMimeType(rawMimeType: string, fileName: string): string {
+  const base = rawMimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (ALLOWED_AUDIO_MIME_TYPES.has(base)) {
+    return base;
+  }
+
+  const lowerName = fileName.toLowerCase();
+  if (lowerName.endsWith(".mp3")) return "audio/mpeg";
+  if (lowerName.endsWith(".wav")) return "audio/wav";
+  if (lowerName.endsWith(".ogg")) return "audio/ogg";
+  if (lowerName.endsWith(".m4a") || lowerName.endsWith(".mp4")) return "audio/mp4";
+  if (lowerName.endsWith(".flac")) return "audio/flac";
+  if (lowerName.endsWith(".webm")) return "audio/webm";
+  return "application/octet-stream";
+}
+
 /**
  * Transcribes Kannada (and code-mixed Kannada/English) audio using Sarvam Saaras v4.
  */
@@ -34,9 +72,9 @@ export async function transcribeAudioWithSaaras(
 ): Promise<TranscribeAudioResult> {
   const client = getSarvamClient();
   const safeBytes = new Uint8Array(input.audioBuffer);
-  const file = new File([safeBytes], input.fileName || "voice.webm", {
-    type: input.mimeType || "audio/webm",
-  });
+  const fileName = input.fileName || "voice.webm";
+  const mimeType = normalizeAudioMimeType(input.mimeType || "", fileName);
+  const file = new File([safeBytes], fileName, { type: mimeType });
 
   const response = await client.speechToText.transcribe({
     file,

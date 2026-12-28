@@ -29,6 +29,10 @@ export function toPublicApiError(err: unknown): PublicApiError {
 
   if (err instanceof SarvamAIError) {
     const status = typeof err.statusCode === "number" ? err.statusCode : 502;
+    console.error("[SVARANTHA] SarvamAIError", {
+      statusCode: status,
+      message: err.message,
+    });
     if (status === 401 || status === 403) {
       return {
         error: "Invalid or unauthorized Sarvam API key.",

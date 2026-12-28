@@ -290,13 +290,20 @@ export function VoiceAssistant({ onDataChanged }: VoiceAssistantProps) {
     }
   };
 
-  const processAudioBlob = async (blob: Blob, mimeType: string) => {
+  const processAudioBlob = async (blob: Blob, rawMimeType: string) => {
     setStage("transcribing");
 
     try {
+      const baseMimeType = rawMimeType.split(";")[0]?.trim().toLowerCase() || "audio/webm";
+      const extension = baseMimeType.includes("mp4")
+        ? "mp4"
+        : baseMimeType.includes("ogg")
+          ? "ogg"
+          : "webm";
+      const normalizedBlob = new Blob([blob], { type: baseMimeType });
+
       const formData = new FormData();
-      const extension = mimeType.includes("mp4") ? "mp4" : "webm";
-      formData.append("audio", blob, `kannada-voice.${extension}`);
+      formData.append("audio", normalizedBlob, `kannada-voice.${extension}`);
       formData.append("mode", "codemix");
 
       const response = await fetch("/api/transcribe", {
@@ -385,12 +392,13 @@ export function VoiceAssistant({ onDataChanged }: VoiceAssistantProps) {
         stream.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
 
-        const mimeType = recorder.mimeType || preferredMime || "audio/webm";
-        const blob = new Blob(chunksRef.current, { type: mimeType });
+        const rawMimeType = recorder.mimeType || preferredMime || "audio/webm";
+        const baseMimeType = rawMimeType.split(";")[0]?.trim().toLowerCase() || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: baseMimeType });
         setRecordSeconds(0);
 
         if (blob.size > 0) {
-          void processAudioBlob(blob, mimeType);
+          void processAudioBlob(blob, baseMimeType);
         } else {
           setStage("idle");
         }
